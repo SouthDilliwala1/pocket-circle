@@ -26,10 +26,148 @@ function Avatar({ url, name, size = 36, style = {} }) {
   );
 }
 
-function Toast({ message, onDone }) {
-  useEffect(() => { const t = setTimeout(onDone, 3000); return () => clearTimeout(t); }, []);
+// ── Animations & touch feedback (plain CSS, no extra packages) ──
+const GLOBAL_CSS = `
+@keyframes pcFade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes pcPop { from { opacity: 0; transform: translateY(10px) scale(.94) } to { opacity: 1; transform: none } }
+@keyframes pcSheetUp { from { transform: translateY(100%) } to { transform: none } }
+@keyframes pcSlideFwd { from { opacity: 0; transform: translateX(28px) } to { opacity: 1; transform: none } }
+@keyframes pcSlideBack { from { opacity: 0; transform: translateX(-28px) } to { opacity: 1; transform: none } }
+@keyframes pcRise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
+@keyframes pcToastIn { from { opacity: 0; transform: translateY(16px) scale(.96) } to { opacity: 1; transform: none } }
+@keyframes pcToastOut { from { opacity: 1; transform: none } to { opacity: 0; transform: translateY(12px) } }
+@keyframes pcShimmer { 0% { background-position: 200% 0 } 100% { background-position: -200% 0 } }
+@keyframes pcPulse { 0%, 100% { transform: scale(1); opacity: 1 } 50% { transform: scale(1.08); opacity: .85 } }
+@keyframes pcFloat { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+@keyframes pcCheck { 0% { transform: scale(.4); opacity: 0 } 55% { transform: scale(1.25); opacity: 1 } 100% { transform: scale(1); opacity: 1 } }
+@keyframes pcSettle {
+  0% { opacity: 1; max-height: 90px; background: transparent }
+  20% { background: #dcfce7 }
+  60% { opacity: 1; max-height: 90px; background: #dcfce7 }
+  100% { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; background: #dcfce7 }
+}
+
+button { transition: transform .12s ease, background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, opacity .18s ease; -webkit-tap-highlight-color: transparent; }
+button:active:not(:disabled) { transform: scale(.95); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+input { transition: border-color .18s ease, box-shadow .18s ease; }
+input:focus { border-color: #22533e !important; box-shadow: 0 0 0 3px rgba(34,83,62,.14) !important; }
+
+.pc-overlay { animation: pcFade .2s ease both; }
+.pc-modal { animation: pcPop .28s cubic-bezier(.2,.9,.3,1.1) both; }
+.pc-sheet { animation: pcSheetUp .3s cubic-bezier(.2,.9,.3,1) both; }
+.pc-screen-fwd { animation: pcSlideFwd .3s cubic-bezier(.2,.8,.3,1) both; }
+.pc-screen-back { animation: pcSlideBack .3s cubic-bezier(.2,.8,.3,1) both; }
+.pc-card { animation: pcRise .4s cubic-bezier(.2,.8,.3,1) backwards; transition: transform .12s ease; -webkit-tap-highlight-color: transparent; }
+.pc-card:active { transform: scale(.98); }
+.pc-row-in { animation: pcRise .35s ease backwards; }
+.pc-fab { animation: pcPop .4s .25s cubic-bezier(.2,.9,.3,1.3) backwards; }
+.pc-pulse { animation: pcPulse 1.2s ease-in-out infinite; }
+.pc-float { animation: pcFloat 2.6s ease-in-out infinite; }
+.pc-pop-in { animation: pcPop .45s cubic-bezier(.2,.9,.3,1.3) both; }
+.pc-check-pop { display: inline-block; animation: pcCheck .45s cubic-bezier(.2,.9,.3,1.3) both; }
+.pc-settling { overflow: hidden; border-radius: 10px; animation: pcSettle .65s ease forwards; }
+.pc-settling button:disabled { opacity: 1; }
+.pc-toast { animation: pcToastIn .35s cubic-bezier(.2,.9,.3,1.2) both; }
+.pc-toast.leaving { animation: pcToastOut .3s ease forwards; }
+.pc-skel { background: linear-gradient(90deg, #e9ece9 0%, #f6f8f6 50%, #e9ece9 100%); background-size: 200% 100%; animation: pcShimmer 1.2s linear infinite; border-radius: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+`;
+
+function GlobalStyles() {
+  return <style>{GLOBAL_CSS}</style>;
+}
+
+// Number that counts up smoothly to its new value
+function CountUp({ value, duration = 700 }) {
+  const [display, setDisplay] = useState(Number(value) || 0);
+  const prev = useRef(Number(value) || 0);
+  useEffect(() => {
+    const from = prev.current;
+    const to = Number(value) || 0;
+    prev.current = to;
+    const reduce = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (from === to || reduce) { setDisplay(to); return; }
+    let raf;
+    const start = performance.now();
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      if (t >= 1) { setDisplay(to); return; }
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(Math.round(from + (to - from) * eased));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{Number(display).toLocaleString('en-IN')}</>;
+}
+
+// Grey shimmering placeholders shown while data loads
+function GroupSkeleton() {
   return (
-    <div style={{ position: 'fixed', bottom: 90, left: '50%', transform: 'translateX(-50%)', background: '#1a1a1a', color: '#fff', padding: '12px 20px', borderRadius: 12, fontSize: 14, fontWeight: 600, zIndex: 9999, boxShadow: '0 4px 20px rgba(0,0,0,0.3)', whiteSpace: 'nowrap' }}>
+    <>
+      {[0, 1, 2].map(i => (
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, background: '#fff', borderRadius: 16, padding: '14px 16px', marginBottom: 10, border: '1px solid #eee' }}>
+          <div className="pc-skel" style={{ width: 44, height: 44, borderRadius: 12, flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <div className="pc-skel" style={{ height: 14, width: '55%', marginBottom: 8 }} />
+            <div className="pc-skel" style={{ height: 11, width: '30%' }} />
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function MemberSkeleton() {
+  return (
+    <>
+      {[0, 1].map(i => (
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="pc-skel" style={{ width: 40, height: 40, borderRadius: '50%', flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <div className="pc-skel" style={{ height: 13, width: '45%', marginBottom: 7 }} />
+            <div className="pc-skel" style={{ height: 10, width: '22%' }} />
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function ExpenseSkeleton() {
+  return (
+    <>
+      {[0, 1, 2].map(i => (
+        <div key={i} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 0', borderBottom: '1px solid #f5f5f5' }}>
+          <div className="pc-skel" style={{ width: 40, height: 40, borderRadius: '50%', flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <div className="pc-skel" style={{ height: 14, width: '50%', marginBottom: 8 }} />
+            <div className="pc-skel" style={{ height: 11, width: '70%', marginBottom: 6 }} />
+            <div className="pc-skel" style={{ height: 10, width: '28%' }} />
+          </div>
+          <div className="pc-skel" style={{ height: 16, width: 54 }} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Toast({ message, onDone }) {
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    setLeaving(false);
+    const a = setTimeout(() => setLeaving(true), 2650);
+    const b = setTimeout(onDone, 3000);
+    return () => { clearTimeout(a); clearTimeout(b); };
+  }, [message]);
+  return (
+    <div className={`pc-toast${leaving ? ' leaving' : ''}`}
+      style={{ position: 'fixed', bottom: 90, left: 0, right: 0, margin: '0 auto', width: 'max-content', maxWidth: 'calc(100% - 32px)', textAlign: 'center', background: '#1a1a1a', color: '#fff', padding: '12px 20px', borderRadius: 12, fontSize: 14, fontWeight: 600, zIndex: 9999, boxShadow: '0 4px 20px rgba(0,0,0,0.3)', pointerEvents: 'none' }}>
       {message}
     </div>
   );
@@ -155,6 +293,9 @@ export default function App() {
   const [newGroupType, setNewGroupType]       = useState('Household');
   const [joinCode, setJoinCode]               = useState('');
   const [settledPairs, setSettledPairs]       = useState([]);
+  const [settlingKey, setSettlingKey]         = useState(null);
+  const [loadingGroups, setLoadingGroups]     = useState(true);
+  const [loadingGroupData, setLoadingGroupData] = useState(false);
 
   // Expense form state
   const [expTitle, setExpTitle]             = useState('');
@@ -185,8 +326,12 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
-    if (selectedGroup) { fetchMembers(selectedGroup.id); fetchExpenses(selectedGroup.id); }
-  }, [selectedGroup]);
+    if (selectedGroup) {
+      setGroupMembers([]); setExpenses([]); setLoadingGroupData(true);
+      Promise.all([fetchMembers(selectedGroup.id), fetchExpenses(selectedGroup.id)])
+        .finally(() => setLoadingGroupData(false));
+    }
+  }, [selectedGroup?.id]);
 
   // ── Profile ────────────────────────────────────────────────────
   const ensureProfile = async (user) => {
@@ -212,6 +357,7 @@ export default function App() {
       .select('*, group_members!inner(user_id)')
       .eq('group_members.user_id', session.user.id);
     if (data) setGroups(data);
+    setLoadingGroups(false);
   };
 
   const fetchMembers = async (groupId) => {
@@ -365,7 +511,6 @@ export default function App() {
       await supabase.from('expense_splits').insert(splits.map(s => ({ expense_id: expenseId, user_id: s.user_id, share_value: s.share })));
     }
     setShowAddExpense(false); setSubmitting(false);
-    setExpenses([]);
     await fetchExpenses(selectedGroup.id);
   };
 
@@ -373,7 +518,6 @@ export default function App() {
     if (!confirm('Delete this expense?')) return;
     await supabase.from('expenses').update({ is_deleted: true }).eq('id', expId);
     showToast('Expense removed');
-    setExpenses([]);
     await fetchExpenses(selectedGroup.id);
   };
 
@@ -398,6 +542,13 @@ export default function App() {
     ]);
 
     showToast(`Settlement of ₹${settlement.amount} recorded ✓`);
+  };
+
+  // Play the tick animation first, then record the settlement
+  const handleSettle = (settlement) => {
+    if (settlingKey) return;
+    setSettlingKey(`${settlement.from}-${settlement.to}`);
+    setTimeout(() => { markSettled(settlement); setSettlingKey(null); }, 650);
   };
 
   // ── Refresh invite code ─────────────────────────────────────────
@@ -449,7 +600,7 @@ export default function App() {
   const showToast = (msg) => setToast(msg);
   const isAdmin = selectedGroup && session && selectedGroup.owner_id === session.user.id;
   const totalExpenses = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const handleLogout = async () => { await supabase.auth.signOut(); setGroups([]); setSelectedGroup(null); setScreen('home'); };
+  const handleLogout = async () => { await supabase.auth.signOut(); setGroups([]); setLoadingGroups(true); setSelectedGroup(null); setScreen('home'); };
 
   const getMemberName = (userId) => {
     const m = groupMembers.find(m => m.user_id === userId);
@@ -471,7 +622,7 @@ export default function App() {
   if (loading) return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f4f7f4', fontFamily: 'system-ui,sans-serif' }}>
       <div style={{ textAlign: 'center' }}>
-        <div style={{ width: 56, height: 56, borderRadius: 14, background: '#22533e', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 800, margin: '0 auto 14px' }}>P</div>
+        <div className="pc-pulse" style={{ width: 56, height: 56, borderRadius: 14, background: '#22533e', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 800, margin: '0 auto 14px' }}>P</div>
         <div style={{ color: '#22533e', fontWeight: 700 }}>Loading…</div>
       </div>
     </div>
@@ -515,16 +666,18 @@ export default function App() {
         </div>
       </header>
 
-      <div style={{ padding: '20px 16px', flex: 1, overflowY: 'auto' }}>
+      <div key="home-content" className="pc-screen-back" style={{ padding: '20px 16px', flex: 1, overflowY: 'auto' }}>
         <div style={{ fontWeight: 700, fontSize: 18, color: '#1a1a1a', marginBottom: 14 }}>Your Groups</div>
-        {groups.length === 0 ? (
+        {loadingGroups ? (
+          <GroupSkeleton />
+        ) : groups.length === 0 ? (
           <div style={S.emptyState}>
-            <div style={{ fontSize: 52, marginBottom: 12 }}>🏠</div>
+            <div className="pc-float" style={{ fontSize: 52, marginBottom: 12 }}>🏠</div>
             <div style={{ fontWeight: 700, fontSize: 17, color: '#333', marginBottom: 6 }}>No groups yet</div>
             <div style={{ color: '#888', fontSize: 14 }}>Tap + to create or join a group</div>
           </div>
-        ) : groups.map(g => (
-          <div key={g.id} onClick={() => { setSelectedGroup(g); setScreen('group'); setSettledPairs([]); }} style={S.groupCard}>
+        ) : groups.map((g, gi) => (
+          <div key={g.id} className="pc-card" onClick={() => { setSelectedGroup(g); setScreen('group'); setSettledPairs([]); }} style={{ ...S.groupCard, animationDelay: `${Math.min(gi, 8) * 60}ms` }}>
             <div style={{ ...S.groupIconBox, background: g.group_type === 'Trip' ? '#fff3e0' : '#e8f5e9' }}>
               {g.group_type === 'Trip' ? '🌴' : '🏠'}
             </div>
@@ -537,11 +690,11 @@ export default function App() {
         ))}
       </div>
 
-      <button onClick={() => setShowFab(true)} style={S.fab}>+</button>
+      <button className="pc-fab" onClick={() => setShowFab(true)} style={S.fab}>+</button>
 
       {showFab && (
-        <div style={{ ...S.overlay, alignItems: 'flex-end' }} onClick={() => setShowFab(false)}>
-          <div style={{ ...S.sheet, padding: '24px 20px 36px' }} onClick={e => e.stopPropagation()}>
+        <div className="pc-overlay" style={{ ...S.overlay, alignItems: 'flex-end' }} onClick={() => setShowFab(false)}>
+          <div className="pc-sheet" style={{ ...S.sheet, padding: '24px 20px 36px' }} onClick={e => e.stopPropagation()}>
             <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 16, color: '#333' }}>What would you like to do?</div>
             <button onClick={() => { setShowFab(false); setShowCreateModal(true); }} style={S.sheetBtn}>
               <span style={{ fontSize: 24 }}>➕</span>
@@ -556,8 +709,8 @@ export default function App() {
       )}
 
       {showCreateModal && (
-        <div style={S.overlay} onClick={() => setShowCreateModal(false)}>
-          <div style={S.modal} onClick={e => e.stopPropagation()}>
+        <div className="pc-overlay" style={S.overlay} onClick={() => setShowCreateModal(false)}>
+          <div className="pc-modal" style={S.modal} onClick={e => e.stopPropagation()}>
             <div style={S.modalTitle}>Create a New Group</div>
             <label style={S.label}>Group Name</label>
             <input autoFocus value={newGroupName} onChange={e => setNewGroupName(e.target.value)}
@@ -583,8 +736,8 @@ export default function App() {
       )}
 
       {showJoinModal && (
-        <div style={S.overlay} onClick={() => setShowJoinModal(false)}>
-          <div style={S.modal} onClick={e => e.stopPropagation()}>
+        <div className="pc-overlay" style={S.overlay} onClick={() => setShowJoinModal(false)}>
+          <div className="pc-modal" style={S.modal} onClick={e => e.stopPropagation()}>
             <div style={S.modalTitle}>Join a Group</div>
             <p style={{ color: '#666', fontSize: 14, marginBottom: 16 }}>Enter the 6-digit code from the group admin.</p>
             <input ref={joinCodeRef} value={joinCode}
@@ -621,12 +774,12 @@ export default function App() {
         </button>
       </header>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+      <div key="group-content" className="pc-screen-fwd" style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
         {/* Banner */}
         <div style={S.bannerCard}>
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.8, letterSpacing: 1, textTransform: 'uppercase' }}>{selectedGroup?.group_type}</div>
-            <div style={{ fontSize: 30, fontWeight: 800, marginTop: 4 }}>₹{totalExpenses.toLocaleString('en-IN')}</div>
+            <div style={{ fontSize: 30, fontWeight: 800, marginTop: 4 }}>₹<CountUp value={totalExpenses} /></div>
             <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>{expenses.length} {expenses.length === 1 ? 'expense' : 'expenses'}</div>
           </div>
           {isAdmin && (
@@ -648,8 +801,10 @@ export default function App() {
               const toName = getMemberName(s.to);
               const isMyDebt = s.from === session.user.id;
               const isMyCredit = s.to === session.user.id;
+              const pairKey = `${s.from}-${s.to}`;
+              const isSettling = settlingKey === pairKey;
               return (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: i < activeSettlements.length - 1 ? '1px solid #fde68a' : 'none' }}>
+                <div key={pairKey} className={isSettling ? 'pc-settling' : ''} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: i < activeSettlements.length - 1 ? '1px solid #fde68a' : 'none' }}>
                   <Avatar url={fromP.avatar_url} name={fromP.display_name || '?'} size={34} />
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1a1a' }}>
@@ -660,9 +815,9 @@ export default function App() {
                     <div style={{ fontSize: 16, fontWeight: 800, color: '#92400e', marginTop: 2 }}>₹{s.amount.toLocaleString('en-IN')}</div>
                   </div>
                   <Avatar url={toP.avatar_url} name={toP.display_name || '?'} size={34} />
-                  <button onClick={() => markSettled(s)}
+                  <button onClick={() => handleSettle(s)} disabled={!!settlingKey}
                     style={{ background: '#22533e', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', marginLeft: 4 }}>
-                    ✓ Settled
+                    {isSettling ? <span className="pc-check-pop">✓ Done</span> : '✓ Settled'}
                   </button>
                 </div>
               );
@@ -672,7 +827,7 @@ export default function App() {
 
         {/* All settled message */}
         {settlements.length > 0 && activeSettlements.length === 0 && (
-          <div style={{ ...S.section, background: '#f0fdf4', border: '1.5px solid #bbf7d0', textAlign: 'center', padding: '20px' }}>
+          <div className="pc-pop-in" style={{ ...S.section, background: '#f0fdf4', border: '1.5px solid #bbf7d0', textAlign: 'center', padding: '20px' }}>
             <div style={{ fontSize: 28, marginBottom: 6 }}>🎉</div>
             <div style={{ fontWeight: 700, color: '#22533e', fontSize: 15 }}>All settled up!</div>
             <div style={{ color: '#666', fontSize: 13, marginTop: 4 }}>Everyone is even</div>
@@ -683,6 +838,7 @@ export default function App() {
         <div style={S.section}>
           <div style={{ ...S.sectionTitle, marginBottom: 12 }}>Members ({groupMembers.length})</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {groupMembers.length === 0 && loadingGroupData && <MemberSkeleton />}
             {groupMembers.map(m => {
               const p = m.profiles || {};
               const isMe = m.user_id === session.user.id;
@@ -730,16 +886,18 @@ export default function App() {
             <div style={S.sectionTitle}>Expenses</div>
             <button onClick={openAddExpense} style={S.addBtn}>+ Add</button>
           </div>
-          {expenses.length === 0 ? (
+          {loadingGroupData && expenses.length === 0 ? (
+            <ExpenseSkeleton />
+          ) : expenses.length === 0 ? (
             <div style={{ textAlign: 'center', color: '#aaa', padding: '28px 0', fontSize: 14 }}>
               No expenses yet. Tap + Add to record one.
             </div>
-          ) : expenses.map(exp => {
+          ) : expenses.map((exp, ei) => {
             const paidBy = exp.paid_by_profile || {};
             const isMyExp = exp.created_by === session.user.id;
             const splitLabel = { self: '👤 Self', equal: '⚖️ Equal', exact: '🔢 Exact', percentage: '% Split' };
             return (
-              <div key={exp.id} style={S.expenseRow}>
+              <div key={exp.id} className="pc-row-in" style={{ ...S.expenseRow, animationDelay: `${Math.min(ei, 8) * 45}ms` }}>
                 <Avatar url={paidBy.avatar_url} name={paidBy.display_name || '?'} size={40} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 15, color: '#1a1a1a' }}>{exp.description}</div>
@@ -771,8 +929,8 @@ export default function App() {
 
       {/* Add/Edit Expense Modal */}
       {showAddExpense && (
-        <div style={S.overlay} onClick={() => setShowAddExpense(false)}>
-          <div style={{ ...S.modal, maxHeight: 'calc(100% - 32px)', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+        <div className="pc-overlay" style={S.overlay} onClick={() => setShowAddExpense(false)}>
+          <div className="pc-modal" style={{ ...S.modal, maxHeight: 'calc(100% - 32px)', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div style={S.modalTitle}>{editingExpense ? 'Edit Expense' : 'Add Expense'}</div>
 
             <label style={S.label}>Description *</label>
@@ -922,8 +1080,8 @@ export default function App() {
 
       {/* Invite Code Modal */}
       {showGroupCode && selectedGroup && (
-        <div style={S.overlay} onClick={() => setShowGroupCode(false)}>
-          <div style={S.modal} onClick={e => e.stopPropagation()}>
+        <div className="pc-overlay" style={S.overlay} onClick={() => setShowGroupCode(false)}>
+          <div className="pc-modal" style={S.modal} onClick={e => e.stopPropagation()}>
             <div style={S.modalTitle}>Invite Code</div>
             <p style={{ color: '#666', fontSize: 14, marginBottom: 16 }}>
               Share this code to invite someone to <strong>{selectedGroup.name}</strong>.
@@ -951,8 +1109,8 @@ export default function App() {
 
 function NotifsDrawer({ notifications, onClose }) {
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 100 }} onClick={onClose}>
-      <div style={{ background: '#fff', borderRadius: '20px 20px 0 0', width: '100%', maxWidth: 480, padding: '20px 16px 36px', maxHeight: '70vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+    <div className="pc-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 100 }} onClick={onClose}>
+      <div className="pc-sheet" style={{ background: '#fff', borderRadius: '20px 20px 0 0', width: '100%', maxWidth: 480, padding: '20px 16px 36px', maxHeight: '70vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
         <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 16 }}>Notifications</div>
         {notifications.length === 0
           ? <div style={{ color: '#888', fontSize: 14, textAlign: 'center', padding: '30px 0' }}>No notifications yet</div>
@@ -1004,5 +1162,5 @@ const S = {
 };
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode><App /></React.StrictMode>
+  <React.StrictMode><GlobalStyles /><App /></React.StrictMode>
 );
