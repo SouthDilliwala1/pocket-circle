@@ -293,6 +293,8 @@ export default function App() {
   const [newGroupType, setNewGroupType]       = useState('Household');
   const [joinCode, setJoinCode]               = useState('');
   const [settledPairs, setSettledPairs]       = useState([]);
+  const [expenseSort, setExpenseSort]         = useState('newest');
+  const [showSortMenu, setShowSortMenu]       = useState(false);
   const [settlingKey, setSettlingKey]         = useState(null);
   const [loadingGroups, setLoadingGroups]     = useState(true);
   const [loadingGroupData, setLoadingGroupData] = useState(false);
@@ -614,6 +616,14 @@ export default function App() {
     return m?.profiles || {};
   };
 
+  const sortedExpenses = [...expenses].sort((a, b) => {
+    if (expenseSort === 'oldest') return new Date(a.spent_at) - new Date(b.spent_at);
+    if (expenseSort === 'highest') return Number(b.amount) - Number(a.amount);
+    if (expenseSort === 'lowest') return Number(a.amount) - Number(b.amount);
+    return new Date(b.spent_at) - new Date(a.spent_at); // newest (default)
+  });
+  const sortLabels = { newest: '🕐 Newest first', oldest: '🕐 Oldest first', highest: '💰 Highest amount', lowest: '💰 Lowest amount' };
+
   const amt = parseFloat(expAmount) || 0;
   const exactTotal = groupMembers.reduce((s, m) => s + parseFloat(exactAmounts[m.user_id] || 0), 0);
   const percentTotal = groupMembers.reduce((s, m) => s + parseFloat(percentAmounts[m.user_id] || 0), 0);
@@ -882,9 +892,27 @@ export default function App() {
 
         {/* Expenses */}
         <div style={S.section}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 8 }}>
             <div style={S.sectionTitle}>Expenses</div>
-            <button onClick={openAddExpense} style={S.addBtn}>+ Add</button>
+            <div style={{ display: 'flex', gap: 8, position: 'relative' }}>
+              <button onClick={() => setShowSortMenu(v => !v)} style={S.sortBtn}>
+                {sortLabels[expenseSort].split(' ')[0]} Sort ▾
+              </button>
+              {showSortMenu && (
+                <>
+                  <div style={{ position: 'fixed', inset: 0, zIndex: 19 }} onClick={() => setShowSortMenu(false)} />
+                  <div className="pc-pop-in" style={S.sortMenu}>
+                    {Object.entries(sortLabels).map(([key, label]) => (
+                      <button key={key} onClick={() => { setExpenseSort(key); setShowSortMenu(false); }}
+                        style={{ ...S.sortMenuItem, ...(expenseSort === key ? S.sortMenuItemActive : {}) }}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <button onClick={openAddExpense} style={S.addBtn}>+ Add</button>
+            </div>
           </div>
           {loadingGroupData && expenses.length === 0 ? (
             <ExpenseSkeleton />
@@ -892,7 +920,7 @@ export default function App() {
             <div style={{ textAlign: 'center', color: '#aaa', padding: '28px 0', fontSize: 14 }}>
               No expenses yet. Tap + Add to record one.
             </div>
-          ) : expenses.map((exp, ei) => {
+          ) : sortedExpenses.map((exp, ei) => {
             const paidBy = exp.paid_by_profile || {};
             const isMyExp = exp.created_by === session.user.id;
             const splitLabel = { self: '👤 Self', equal: '⚖️ Equal', exact: '🔢 Exact', percentage: '% Split' };
@@ -910,6 +938,7 @@ export default function App() {
                   {exp.notes && <div style={{ fontSize: 12, color: '#666', marginTop: 3, fontStyle: 'italic' }}>"{exp.notes}"</div>}
                   <div style={{ fontSize: 11, color: '#bbb', marginTop: 3 }}>
                     {exp.spent_at ? new Date(exp.spent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}
+                    {exp.spent_at ? ' · ' + new Date(exp.spent_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true }) : ''}
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -1144,6 +1173,10 @@ const S = {
   expenseRow:  { display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 0', borderBottom: '1px solid #f5f5f5' },
   miniBtn:     { fontSize: 12, padding: '3px 8px', border: '1px solid #ddd', borderRadius: 6, background: '#fff', cursor: 'pointer', color: '#555', fontWeight: 600 },
   addBtn:      { background: '#22533e', color: '#fff', border: 'none', borderRadius: 10, padding: '8px 16px', fontWeight: 700, fontSize: 14, cursor: 'pointer' },
+  sortBtn:     { background: '#f4f7f4', color: '#444', border: '1.5px solid #ddd', borderRadius: 10, padding: '8px 10px', fontWeight: 600, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' },
+  sortMenu:    { position: 'absolute', top: '110%', left: 0, background: '#fff', borderRadius: 12, boxShadow: '0 8px 24px rgba(0,0,0,0.18)', border: '1px solid #eee', zIndex: 20, overflow: 'hidden', minWidth: 170 },
+  sortMenuItem:{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', background: '#fff', border: 'none', borderBottom: '1px solid #f3f3f3', fontSize: 13, fontWeight: 600, color: '#444', cursor: 'pointer' },
+  sortMenuItemActive: { background: '#e8f5e9', color: '#22533e' },
   tag:         { background: '#e8f5e9', color: '#22533e', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 600 },
   overlay:     { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 },
   sheet:       { background: '#fff', borderRadius: '20px 20px 0 0', width: '100%', maxWidth: 480 },
