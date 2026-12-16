@@ -278,8 +278,6 @@ export default function App() {
   const [selectedGroup, setSelectedGroup]     = useState(null);
   const [groupMembers, setGroupMembers]       = useState([]);
   const [expenses, setExpenses]               = useState([]);
-  const [notifications, setNotifications]     = useState([]);
-  const [unreadCount, setUnreadCount]         = useState(0);
   const [toast, setToast]                     = useState('');
   const [screen, setScreen]                   = useState('home');
   const [showFab, setShowFab]                 = useState(false);
@@ -287,7 +285,6 @@ export default function App() {
   const [showJoinModal, setShowJoinModal]     = useState(false);
   const [showAddExpense, setShowAddExpense]   = useState(false);
   const [showGroupCode, setShowGroupCode]     = useState(false);
-  const [showNotifs, setShowNotifs]           = useState(false);
   const [editingExpense, setEditingExpense]   = useState(null);
   const [newGroupName, setNewGroupName]       = useState('');
   const [newGroupType, setNewGroupType]       = useState('Household');
@@ -307,7 +304,6 @@ export default function App() {
   const [expNote, setExpNote]               = useState('');
   const [expDate, setExpDate]               = useState('');
   const [expSplit, setExpSplit]             = useState('self');
-  const [expPaidBy, setExpPaidBy]           = useState('');
   const [exactAmounts, setExactAmounts]     = useState({});
   const [percentAmounts, setPercentAmounts] = useState({});
   const [submitting, setSubmitting]         = useState(false);
@@ -324,7 +320,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (session) { ensureProfile(session.user); fetchGroups(); fetchNotifications(); }
+    if (session) { ensureProfile(session.user); fetchGroups(); }
   }, [session]);
 
   useEffect(() => {
@@ -381,20 +377,6 @@ export default function App() {
     setExpenses(data || []);
   };
 
-  const fetchNotifications = async () => {
-    if (!session) return;
-    const { data } = await supabase.from('notifications').select('*')
-      .eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(20);
-    if (data) { setNotifications(data); setUnreadCount(data.filter(n => !n.read).length); }
-  };
-
-  const markNotifsRead = async () => {
-    await supabase.from('notifications').update({ read: true })
-      .eq('user_id', session.user.id).eq('read', false);
-    setUnreadCount(0);
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-  };
-
   // ── Create Group ────────────────────────────────────────────────
   const createGroup = async () => {
     if (!newGroupName.trim() || submitting) return;
@@ -431,8 +413,6 @@ export default function App() {
       .select('*', { count: 'exact', head: true }).eq('group_id', group.id);
     if (count >= 11) { showToast('Group is full!'); setSubmitting(false); return; }
     await supabase.from('group_members').insert([{ group_id: group.id, user_id: session.user.id, role: 'member' }]);
-    const memberName = profile?.display_name || session.user.email;
-    await supabase.from('notifications').insert([{ user_id: group.owner_id, message: `${memberName} joined your group "${group.name}"` }]);
     setJoinCode(''); setShowJoinModal(false); setSubmitting(false);
     await fetchGroups();
     setSelectedGroup(group); setScreen('group');
@@ -449,7 +429,6 @@ export default function App() {
     setEditingExpense(null);
     setExpTitle(''); setExpAmount(''); setExpCategory('Groceries');
     setExpPayment('UPI'); setExpNote(''); setExpSplit('self');
-    setExpPaidBy(session.user.id);
     setExactAmounts({}); setPercentAmounts({});
     setExpDate(getLocalISO());
     setShowAddExpense(true);
@@ -463,7 +442,6 @@ export default function App() {
     setExpPayment(exp.payment_method || 'UPI');
     setExpNote(exp.notes || '');
     setExpSplit(exp.split_method || 'self');
-    setExpPaidBy(exp.paid_by || session.user.id);
     setExactAmounts({}); setPercentAmounts({});
     const now = new Date();
     const localFallback = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -485,7 +463,7 @@ export default function App() {
     setSubmitting(true);
     const payload = {
       group_id: selectedGroup.id,
-      paid_by: expPaidBy || session.user.id,
+      paid_by: session.user.id,
       created_by: session.user.id,
       description: expTitle.trim(),
       amount: amt,
@@ -536,13 +514,6 @@ export default function App() {
     const toName = getMemberName(settlement.to);
 
     setSettledPairs(prev => [...prev, key]);
-
-    // Notify both parties
-    await supabase.from('notifications').insert([
-      { user_id: settlement.from, message: `✅ Your settlement of ₹${settlement.amount} to ${toName} has been recorded` },
-      { user_id: settlement.to, message: `✅ ${fromName} has settled ₹${settlement.amount} with you` },
-    ]);
-
     showToast(`Settlement of ₹${settlement.amount} recorded ✓`);
   };
 
@@ -667,9 +638,6 @@ export default function App() {
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button onClick={() => { setShowNotifs(true); markNotifsRead(); }} style={{ ...S.iconBtn, position: 'relative' }}>
-            🔔{unreadCount > 0 && <span style={S.badge}>{unreadCount}</span>}
-          </button>
           <Avatar url={profile?.avatar_url} name={profile?.display_name || 'U'} size={36} />
           <button onClick={handleLogout} style={S.logoutBtn}>Sign out</button>
         </div>
@@ -763,7 +731,6 @@ export default function App() {
         </div>
       )}
 
-      {showNotifs && <NotifsDrawer notifications={notifications} onClose={() => setShowNotifs(false)} />}
       {toast && <Toast message={toast} onDone={() => setToast('')} />}
     </div>
   );
@@ -778,9 +745,6 @@ export default function App() {
         <div style={{ fontWeight: 700, fontSize: 15, color: '#1a1a1a', flex: 1, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {selectedGroup?.name}
         </div>
-        <button onClick={() => { setShowNotifs(true); markNotifsRead(); }} style={{ ...S.iconBtn, position: 'relative' }}>
-          🔔{unreadCount > 0 && <span style={S.badge}>{unreadCount}</span>}
-        </button>
       </header>
 
       <div key="group-content" className="pc-screen-fwd" style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
@@ -970,21 +934,6 @@ export default function App() {
               onChange={e => setExpAmount(e.target.value.replace(/[^0-9.]/g, ''))}
               placeholder="0" inputMode="decimal" style={{ ...S.input, fontSize: 22, fontWeight: 800 }} />
 
-            <label style={S.label}>Paid By</label>
-            <div style={S.chipRow}>
-              {groupMembers.map(m => {
-                const p = m.profiles || {};
-                const isSelected = expPaidBy === m.user_id;
-                return (
-                  <button key={m.user_id} onClick={() => setExpPaidBy(m.user_id)}
-                    style={{ ...S.chip, ...(isSelected ? S.chipActive : {}), display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Avatar url={p.avatar_url} name={p.display_name || '?'} size={20} />
-                    {m.user_id === session.user.id ? 'You' : (p.display_name?.split(' ')[0] || 'Member')}
-                  </button>
-                );
-              })}
-            </div>
-
             <label style={S.label}>Split Type</label>
             <div style={S.chipGrid4}>
               {[
@@ -1129,38 +1078,17 @@ export default function App() {
         </div>
       )}
 
-      {showNotifs && <NotifsDrawer notifications={notifications} onClose={() => setShowNotifs(false)} />}
       {toast && <Toast message={toast} onDone={() => setToast('')} />}
     </div>
   );
 }
 
-function NotifsDrawer({ notifications, onClose }) {
-  return (
-    <div className="pc-overlay" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 100 }} onClick={onClose}>
-      <div className="pc-sheet" style={{ background: '#fff', borderRadius: '20px 20px 0 0', width: '100%', maxWidth: 480, padding: '20px 16px 36px', maxHeight: '70vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 16 }}>Notifications</div>
-        {notifications.length === 0
-          ? <div style={{ color: '#888', fontSize: 14, textAlign: 'center', padding: '30px 0' }}>No notifications yet</div>
-          : notifications.map(n => (
-            <div key={n.id} style={{ padding: '10px 0', borderBottom: '1px solid #f0f0f0', fontSize: 14, color: n.read ? '#888' : '#1a1a1a', fontWeight: n.read ? 400 : 600 }}>
-              <div>{n.message}</div>
-              <div style={{ fontSize: 11, color: '#bbb', marginTop: 3 }}>{new Date(n.created_at).toLocaleString('en-IN')}</div>
-            </div>
-          ))
-        }
-      </div>
-    </div>
-  );
-}
 
 const S = {
   app:         { minHeight: '100vh', background: '#f4f7f4', fontFamily: 'system-ui,-apple-system,sans-serif', display: 'flex', flexDirection: 'column', maxWidth: 480, margin: '0 auto', position: 'relative' },
   header:      { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', background: '#fff', borderBottom: '1px solid #eee', position: 'sticky', top: 0, zIndex: 10 },
   logoBadge:   { width: 36, height: 36, borderRadius: 10, background: '#22533e', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 800, flexShrink: 0 },
   logoutBtn:   { border: '1px solid #ddd', background: '#fff', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', color: '#555', fontWeight: 600 },
-  iconBtn:     { border: 'none', background: 'none', fontSize: 20, cursor: 'pointer', padding: 4, position: 'relative' },
-  badge:       { position: 'absolute', top: 0, right: 0, background: '#e53e3e', color: '#fff', borderRadius: '50%', width: 16, height: 16, fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 },
   backBtn:     { border: 'none', background: 'none', color: '#22533e', fontSize: 17, fontWeight: 700, cursor: 'pointer', padding: '4px 8px', flexShrink: 0 },
   fab:         { position: 'fixed', bottom: 24, right: 24, width: 58, height: 58, borderRadius: '50%', background: '#22533e', color: '#fff', fontSize: 32, border: 'none', cursor: 'pointer', boxShadow: '0 4px 16px rgba(34,83,62,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, fontWeight: 300 },
   emptyState:  { textAlign: 'center', padding: '80px 20px', color: '#888' },
