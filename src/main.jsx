@@ -194,10 +194,17 @@ function calcSplits(splitType, amount, members, exactAmounts, percentAmounts) {
 }
 
 // ── Calculate who owes whom ───────────────────────────────────
-function calcSettlements(expenses, members) {
+function calcSettlements(expenses, members, recorded = []) {
   // Build balance map: positive = owed money, negative = owes money
   const balance = {};
   members.forEach(m => { balance[m.user_id] = 0; });
+
+  // Net off payments that were already recorded as settled, so they don't reappear
+  recorded.forEach(r => {
+    const amt = Number(r.amount) || 0;
+    if (r.from_user in balance) balance[r.from_user] += amt;
+    if (r.to_user in balance) balance[r.to_user] -= amt;
+  });
 
   expenses.forEach(exp => {
     const amt = parseFloat(exp.amount) || 0;
@@ -289,7 +296,7 @@ export default function App() {
   const [newGroupName, setNewGroupName]       = useState('');
   const [newGroupType, setNewGroupType]       = useState('Household');
   const [joinCode, setJoinCode]               = useState('');
-  const [settledPairs, setSettledPairs]       = useState([]);
+  const [recordedSettlements, setRecordedSettlements] = useState([]);
   const [expenseSort, setExpenseSort]         = useState('newest');
   const [showSortMenu, setShowSortMenu]       = useState(false);
   const [settlingKey, setSettlingKey]         = useState(null);
@@ -302,7 +309,10 @@ export default function App() {
   const [expCategory, setExpCategory]       = useState('Groceries');
   const [expPayment, setExpPayment]         = useState('UPI');
   const [expNote, setExpNote]               = useState('');
-  const [expDate, setExpDate]               = useState('');
+  const [expDateStr, setExpDateStr]         = useState(''); // YYYY-MM-DD
+  const [expHour12, setExpHour12]           = useState(12); // 1-12
+  const [expMinute, setExpMinute]           = useState(0);  // 0-59
+  const [expAmPm, setExpAmPm]               = useState('PM');
   const [expSplit, setExpSplit]             = useState('self');
   const [exactAmounts, setExactAmounts]     = useState({});
   const [percentAmounts, setPercentAmounts] = useState({});
@@ -326,7 +336,7 @@ export default function App() {
   useEffect(() => {
     if (selectedGroup) {
       setGroupMembers([]); setExpenses([]); setLoadingGroupData(true);
-      Promise.all([fetchMembers(selectedGroup.id), fetchExpenses(selectedGroup.id)])
+      Promise.all([fetchMembers(selectedGroup.id), fetchExpenses(selectedGroup.id), fetchSettlements(selectedGroup.id)])
         .finally(() => setLoadingGroupData(false));
     }
   }, [selectedGroup?.id]);
@@ -377,6 +387,11 @@ export default function App() {
     setExpenses(data || []);
   };
 
+  const fetchSettlements = async (groupId) => {
+    const { data } = await supabase.from('settlements').select('*').eq('group_id', groupId);
+    setRecordedSettlements(data || []);
+  };
+
   // ── Create Group ────────────────────────────────────────────────
   const createGroup = async () => {
     if (!newGroupName.trim() || submitting) return;
@@ -420,9 +435,22 @@ export default function App() {
   };
 
   // ── Expenses ────────────────────────────────────────────────────
-  const getLocalISO = () => {
-    const now = new Date();
-    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  // Always shows/edits time as 12-hour + AM/PM, regardless of the phone's own clock format
+  const applyDateToForm = (d) => {
+    const yyyy = d.getFullYear(), mm = String(d.getMonth() + 1).padStart(2, '0'), dd = String(d.getDate()).padStart(2, '0');
+    setExpDateStr(`${yyyy}-${mm}-${dd}`);
+    const h24 = d.getHours();
+    setExpAmPm(h24 >= 12 ? 'PM' : 'AM');
+    let h12 = h24 % 12; if (h12 === 0) h12 = 12;
+    setExpHour12(h12);
+    setExpMinute(d.getMinutes());
+  };
+
+  const formToISODate = () => {
+    const [y, m, day] = expDateStr.split('-').map(Number);
+    let h24 = expHour12 % 12;
+    if (expAmPm === 'PM') h24 += 12;
+    return new Date(y, (m || 1) - 1, day || 1, h24, expMinute);
   };
 
   const openAddExpense = () => {
@@ -430,7 +458,7 @@ export default function App() {
     setExpTitle(''); setExpAmount(''); setExpCategory('Groceries');
     setExpPayment('UPI'); setExpNote(''); setExpSplit('self');
     setExactAmounts({}); setPercentAmounts({});
-    setExpDate(getLocalISO());
+    applyDateToForm(new Date());
     setShowAddExpense(true);
   };
 
@@ -443,9 +471,7 @@ export default function App() {
     setExpNote(exp.notes || '');
     setExpSplit(exp.split_method || 'self');
     setExactAmounts({}); setPercentAmounts({});
-    const now = new Date();
-    const localFallback = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    setExpDate(exp.spent_at ? new Date(new Date(exp.spent_at).getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : localFallback);
+    applyDateToForm(exp.spent_at ? new Date(exp.spent_at) : new Date());
     setShowAddExpense(true);
   };
 
@@ -470,7 +496,7 @@ export default function App() {
       category: expCategory,
       payment_method: expPayment,
       notes: expNote.trim() || null,
-      spent_at: expDate ? new Date(expDate).toISOString() : new Date().toISOString(),
+      spent_at: formToISODate().toISOString(),
       split_method: expSplit,
       is_deleted: false,
     };
@@ -502,26 +528,30 @@ export default function App() {
   };
 
   // ── Settlements ─────────────────────────────────────────────────
-  const settlements = calcSettlements(expenses, groupMembers);
-  const activeSettlements = settlements.filter(s => {
-    const key = `${s.from}-${s.to}`;
-    return !settledPairs.includes(key);
-  });
+  // Already nets off anything recorded in the settlements table, so a paid debt
+  // stays gone after a reload — it's recalculated from real data, not hidden client-side.
+  const settlements = calcSettlements(expenses, groupMembers, recordedSettlements);
+  const hadSplitExpense = expenses.some(e => e.split_method && e.split_method !== 'self');
 
   const markSettled = async (settlement) => {
-    const key = `${settlement.from}-${settlement.to}`;
-    const fromName = getMemberName(settlement.from);
-    const toName = getMemberName(settlement.to);
-
-    setSettledPairs(prev => [...prev, key]);
+    const { error } = await supabase.from('settlements').insert([{
+      group_id: selectedGroup.id,
+      from_user: settlement.from,
+      to_user: settlement.to,
+      amount: settlement.amount,
+      settled_by: session.user.id,
+    }]);
+    if (error) { showToast('Error: ' + error.message); return; }
+    await fetchSettlements(selectedGroup.id);
     showToast(`Settlement of ₹${settlement.amount} recorded ✓`);
   };
 
-  // Play the tick animation first, then record the settlement
-  const handleSettle = (settlement) => {
+  // Play the tick animation while the settlement is actually being saved (not a guessed delay)
+  const handleSettle = async (settlement) => {
     if (settlingKey) return;
     setSettlingKey(`${settlement.from}-${settlement.to}`);
-    setTimeout(() => { markSettled(settlement); setSettlingKey(null); }, 650);
+    await Promise.all([markSettled(settlement), new Promise(r => setTimeout(r, 350))]);
+    setSettlingKey(null);
   };
 
   // ── Refresh invite code ─────────────────────────────────────────
@@ -654,7 +684,7 @@ export default function App() {
             <div style={{ color: '#888', fontSize: 14 }}>Tap + to create or join a group</div>
           </div>
         ) : groups.map((g, gi) => (
-          <div key={g.id} className="pc-card" onClick={() => { setSelectedGroup(g); setScreen('group'); setSettledPairs([]); }} style={{ ...S.groupCard, animationDelay: `${Math.min(gi, 8) * 60}ms` }}>
+          <div key={g.id} className="pc-card" onClick={() => { setSelectedGroup(g); setScreen('group'); }} style={{ ...S.groupCard, animationDelay: `${Math.min(gi, 8) * 60}ms` }}>
             <div style={{ ...S.groupIconBox, background: g.group_type === 'Trip' ? '#fff3e0' : '#e8f5e9' }}>
               {g.group_type === 'Trip' ? '🌴' : '🏠'}
             </div>
@@ -764,20 +794,21 @@ export default function App() {
         </div>
 
         {/* Settlements */}
-        {activeSettlements.length > 0 && (
+        {settlements.length > 0 && (
           <div style={{ ...S.section, border: '1.5px solid #fde68a', background: '#fffbeb' }}>
             <div style={{ fontWeight: 700, fontSize: 15, color: '#92400e', marginBottom: 12 }}>💰 Who owes whom</div>
-            {activeSettlements.map((s, i) => {
+            {settlements.map((s, i) => {
               const fromP = getMemberProfile(s.from);
               const toP = getMemberProfile(s.to);
               const fromName = getMemberName(s.from);
               const toName = getMemberName(s.to);
               const isMyDebt = s.from === session.user.id;
               const isMyCredit = s.to === session.user.id;
+              const canSettle = isMyDebt || isMyCredit;
               const pairKey = `${s.from}-${s.to}`;
               const isSettling = settlingKey === pairKey;
               return (
-                <div key={pairKey} className={isSettling ? 'pc-settling' : ''} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: i < activeSettlements.length - 1 ? '1px solid #fde68a' : 'none' }}>
+                <div key={pairKey} className={isSettling ? 'pc-settling' : ''} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: i < settlements.length - 1 ? '1px solid #fde68a' : 'none' }}>
                   <Avatar url={fromP.avatar_url} name={fromP.display_name || '?'} size={34} />
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1a1a' }}>
@@ -788,10 +819,14 @@ export default function App() {
                     <div style={{ fontSize: 16, fontWeight: 800, color: '#92400e', marginTop: 2 }}>₹{s.amount.toLocaleString('en-IN')}</div>
                   </div>
                   <Avatar url={toP.avatar_url} name={toP.display_name || '?'} size={34} />
-                  <button onClick={() => handleSettle(s)} disabled={!!settlingKey}
-                    style={{ background: '#22533e', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', marginLeft: 4 }}>
-                    {isSettling ? <span className="pc-check-pop">✓ Done</span> : '✓ Settled'}
-                  </button>
+                  {canSettle ? (
+                    <button onClick={() => handleSettle(s)} disabled={!!settlingKey}
+                      style={{ background: '#22533e', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', marginLeft: 4 }}>
+                      {isSettling ? <span className="pc-check-pop">✓ Done</span> : '✓ Settled'}
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: 11, color: '#b45309', fontWeight: 700, marginLeft: 4, padding: '6px 10px' }}>Pending</span>
+                  )}
                 </div>
               );
             })}
@@ -799,7 +834,7 @@ export default function App() {
         )}
 
         {/* All settled message */}
-        {settlements.length > 0 && activeSettlements.length === 0 && (
+        {hadSplitExpense && settlements.length === 0 && (
           <div className="pc-pop-in" style={{ ...S.section, background: '#f0fdf4', border: '1.5px solid #bbf7d0', textAlign: 'center', padding: '20px' }}>
             <div style={{ fontSize: 28, marginBottom: 6 }}>🎉</div>
             <div style={{ fontWeight: 700, color: '#22533e', fontSize: 15 }}>All settled up!</div>
@@ -1038,8 +1073,25 @@ export default function App() {
               ))}
             </div>
 
-            <label style={S.label}>Date & Time</label>
-            <input type="datetime-local" value={expDate} onChange={e => setExpDate(e.target.value)} style={S.input} />
+            <label style={S.label}>Date</label>
+            <input type="date" value={expDateStr} onChange={e => setExpDateStr(e.target.value)} style={S.input} />
+
+            <label style={S.label}>Time</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <select value={expHour12} onChange={e => setExpHour12(Number(e.target.value))} style={S.timeSelect}>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map(h => <option key={h} value={h}>{h}</option>)}
+              </select>
+              <span style={{ fontWeight: 700, color: '#888' }}>:</span>
+              <select value={expMinute} onChange={e => setExpMinute(Number(e.target.value))} style={S.timeSelect}>
+                {Array.from({ length: 60 }, (_, i) => i).map(m => <option key={m} value={m}>{String(m).padStart(2, '0')}</option>)}
+              </select>
+              <div style={{ display: 'flex', gap: 6, marginLeft: 4 }}>
+                {['AM', 'PM'].map(ap => (
+                  <button key={ap} onClick={() => setExpAmPm(ap)}
+                    style={{ ...S.chip, ...(expAmPm === ap ? S.chipActive : {}), padding: '9px 14px' }}>{ap}</button>
+                ))}
+              </div>
+            </div>
 
             <label style={S.label}>Notes (optional)</label>
             <input value={expNote} onChange={e => setExpNote(e.target.value)}
@@ -1112,6 +1164,7 @@ const S = {
   sheetBtn:    { display: 'flex', alignItems: 'center', gap: 14, width: '100%', padding: '14px 16px', background: '#f4f7f4', border: 'none', borderRadius: 14, cursor: 'pointer', marginBottom: 10, textAlign: 'left' },
   label:       { display: 'block', fontSize: 13, fontWeight: 600, color: '#555', marginBottom: 6, marginTop: 14 },
   input:       { width: '100%', padding: '11px 12px', borderRadius: 10, border: '1.5px solid #ddd', fontSize: 15, boxSizing: 'border-box', outline: 'none', marginBottom: 2, fontFamily: 'inherit' },
+  timeSelect:  { padding: '10px 8px', borderRadius: 10, border: '1.5px solid #ddd', fontSize: 15, fontWeight: 700, background: '#fff', fontFamily: 'inherit', color: '#1a1a1a' },
   chipRow:     { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
   chipGrid4:   { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 4 },
   chipFit:     { padding: '9px 2px', borderRadius: 999, border: '1.5px solid #ddd', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', color: '#555', textAlign: 'center', whiteSpace: 'nowrap', minWidth: 0 },
