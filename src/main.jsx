@@ -590,9 +590,17 @@ export default function App() {
 
   const deleteGroup = async () => {
     if (!confirm(`Delete "${selectedGroup.name}"? This cannot be undone.`)) return;
-    await supabase.from('expenses').update({ is_deleted: true }).eq('group_id', selectedGroup.id);
-    await supabase.from('group_members').delete().eq('group_id', selectedGroup.id);
-    await supabase.from('groups').delete().eq('id', selectedGroup.id);
+    const groupId = selectedGroup.id;
+    // Delete the group row FIRST, while we're still a member — group_members
+    // CASCADE-deletes automatically once the group itself is gone, so this one
+    // request is enough. Deleting the membership first (the old order) removed
+    // our own access before the group delete even ran.
+    const { data, error } = await supabase.from('groups').delete().eq('id', groupId).select();
+    if (error) { showToast('Error: ' + error.message); return; }
+    if (!data || data.length === 0) {
+      showToast('Delete failed — group still exists. Try signing out and back in.');
+      return;
+    }
     setSelectedGroup(null); setScreen('home');
     await fetchGroups();
     showToast('Group deleted');
